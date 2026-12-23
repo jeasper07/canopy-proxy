@@ -2,6 +2,13 @@
 
 #include "../Logger/Logger.hpp"
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
@@ -47,6 +54,49 @@ KeyPtr LoadKey(const std::string& path) {
     EVP_PKEY* key = PEM_read_PrivateKey(fp, nullptr, nullptr, nullptr);
     fclose(fp);
     return KeyPtr(key, EVP_PKEY_free);
+}
+
+/* @important (security): the certificate below gets installed into the
+   Windows ROOT store by an elevated process. If a normal user (or a program
+   running without admin rights) could put its own pair here, the proxy would
+   make Windows trust it. So both files are owned by Administrators, carry a
+   protected ACL (the key: Administrators + SYSTEM only), and a pair without
+   exactly that is never reused - it is deleted and a new one is made. */
+constexpr const wchar_t* kKeySddl = L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
+constexpr const wchar_t* kCertSddl = L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)";
+
+bool ApplyProtectedAcl(const std::string& path, const wchar_t* sddl) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) return false;
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    PSID owner = nullptr;
+    BOOL ownerDefaulted = FALSE;
+    const bool parsed = GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) &&
+                        GetSecurityDescriptorOwner(sd, &owner, &ownerDefaulted);
+    std::wstring wide = std::filesystem::path(path).wstring();
+    const DWORD rc = parsed ? SetNamedSecurityInfoW(wide.data(), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        owner, nullptr, dacl, nullptr) : ERROR_INVALID_DATA;
+    LocalFree(sd);
+    return rc == ERROR_SUCCESS;
+}
+
+/* Owned by Administrators (or SYSTEM) and with a protected ACL: only an
+   elevated process can have made it so. */
+bool IsProtectedAdminFile(const std::string& path) {
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    const std::wstring wide = std::filesystem::path(path).wstring();
+    if (GetNamedSecurityInfoW(wide.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                              &owner, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS) return false;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    const bool ok = owner && GetSecurityDescriptorControl(sd, &control, &revision) &&
+                    (control & SE_DACL_PROTECTED) &&
+                    (IsWellKnownSid(owner, WinBuiltinAdministratorsSid) || IsWellKnownSid(owner, WinLocalSystemSid));
+    LocalFree(sd);
+    return ok;
 }
 
 bool AddExtension(X509* cert, X509V3_CTX* ctx, int nid, const char* value) {
@@ -110,7 +160,8 @@ Certificate::Material Certificate::Ensure(const std::string& directory,
 
     /* A previous run already produced a usable pair: reuse it so the thumbprint
        (and therefore the trust the user granted) stays stable across restarts. */
-    if (IsPairUsable(material.cert_path, material.key_path)) {
+    if (IsPairUsable(material.cert_path, material.key_path) &&
+        IsProtectedAdminFile(material.cert_path) && IsProtectedAdminFile(material.key_path)) {
         material.thumbprint = ThumbprintOf(material.cert_path);
         if (!material.thumbprint.empty()) {
             LOG_INFO("Reusing machine-local certificate [{}]", material.thumbprint);
@@ -121,6 +172,16 @@ Certificate::Material Certificate::Ensure(const std::string& directory,
     }
 
     if (hostnames.empty()) return fail("no hostnames supplied for the certificate SAN");
+
+    /* Whatever is there is not ours to trust: remove it first (overwriting
+       would keep the old owner and permissions of the files). */
+    if (fs::exists(material.cert_path, ec) || fs::exists(material.key_path, ec)) {
+        LOG_WARN("Certificate files are missing, expired or not protected - making a new pair");
+        fs::remove(material.cert_path, ec);
+        fs::remove(material.key_path, ec);
+        if (fs::exists(material.cert_path, ec) || fs::exists(material.key_path, ec))
+            return fail("could not remove the old certificate files");
+    }
 
     KeyPtr key(EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", static_cast<size_t>(2048)), EVP_PKEY_free);
     if (!key) return fail("EVP_PKEY_Q_keygen(RSA 2048) failed");
@@ -200,6 +261,9 @@ Certificate::Material Certificate::Ensure(const std::string& directory,
         fs::remove(material.key_path, ec);
         return fail("PEM_write_PrivateKey failed");
     }
+
+    if (!ApplyProtectedAcl(material.key_path, kKeySddl) || !ApplyProtectedAcl(material.cert_path, kCertSddl))
+        LOG_WARN("Could not protect the certificate files; a new pair will be made on the next start");
 
     material.thumbprint = ThumbprintOf(material.cert_path);
     if (material.thumbprint.empty()) return fail("could not compute the certificate thumbprint");
