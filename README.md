@@ -6,6 +6,12 @@ a surgery bot, auto farm, vend finder, visual clothes and more.
 
 [💬 Discord](https://discord.gg/pc5muVbG6c) · [⬇️ Download](../../releases/latest) · [📜 License](LICENSE)
 
+> [!CAUTION]
+> **For educational purposes only.** This project shows how a game client,
+> its login traffic and a packet proxy work together. It is not meant to be
+> used on live accounts, and the author takes no responsibility for how it is
+> used.
+
 > [!WARNING]
 > **Use at your own risk.** Using a proxy or automation breaks the Growtopia
 > Terms of Service. Accounts can be shadow-banned or banned. No proxy is
@@ -142,4 +148,4 @@ replaced by the normal ENet package.
 - Third-party libraries (OpenSSL, ENet, cpp-httplib) and their licenses:
   [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
-*This project is not affiliated with Growtopia or Ubisoft.*
+*For educational purposes only. This project is not affiliated with Growtopia or Ubisoft.*
