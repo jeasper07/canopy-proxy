@@ -1,0 +1,46 @@
+# Build output
+build/
+build_objs/
+out/
+x64/
+Debug/
+Release/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.user
+*.suo
+*.VC.db
+.vs/
+
+# Certificates are generated per machine at runtime -- never commit them.
+*.pem
+growtopia.ca.sha1
+certificate.state
+
+# Files the proxy writes next to itself at runtime (personal data / settings)
+*.log
+proxy.log
+proxy.prev.log
+items.dat
+vends.txt
+punch_effects.txt
+visual_name.txt
+outfits.txt
+warp_off.txt
+hosts.growtopiaproxy.bak*
+Scripts/
+
+# The banner is built into the exe (Source/Network/BannerData.hpp)
+/gtp_banner.rttex
+
+# Screenshots of the original project
+Docs/
+
+# Python tooling
+__pycache__/
+*.pyc
+
+# History of the original repository, kept locally only
+.git.upstream-backup/

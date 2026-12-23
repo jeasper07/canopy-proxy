@@ -1,0 +1,11 @@
+{
+  "name": "canopy-proxy",
+  "version-string": "1.1.0",
+  "description": "Canopy Proxy - Growtopia client/server packet proxy (based on of batutekoz77/GrowtopiaProxy)",
+  "dependencies": [
+    {
+      "name": "openssl",
+      "default-features": false
+    }
+  ]
+}

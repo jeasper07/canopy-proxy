@@ -1,0 +1,33 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static"
+      }
+    },
+    {
+      "name": "x64-release",
+      "displayName": "x64 Release (v143)",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CONFIGURATION_TYPES": "Debug;Release" }
+    },
+    {
+      "name": "x64-debug",
+      "displayName": "x64 Debug (v143)",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CONFIGURATION_TYPES": "Debug" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "release", "configurePreset": "x64-release", "configuration": "Release" },
+    { "name": "debug", "configurePreset": "x64-debug", "configuration": "Debug" }
+  ]
+}
