@@ -65,7 +65,7 @@ public:
 
     struct Surg {
         bool on = false;
-        int delayMs = 500;      /* + up to 300 ms random */
+        int delayMs = 150;      /* 0..5000, + up to half of it (at least 40 ms) random */
         std::string lastAdvice;
     } surg;
 
@@ -703,6 +703,13 @@ private:
         return "";
     }
 
+    /* The wait before a tool is used. The next step always waits for the
+       server's new screen as well, so a short delay can not skip a screen. */
+    static int SurgWait(int delayMs, std::mt19937& rng) {
+        const int base = std::clamp(delayMs, 0, 5000);
+        return base + std::uniform_int_distribution<int>(0, std::max(40, base / 2))(rng);
+    }
+
     bool OnSurgeryDialog(const std::string& dialog, const std::string& name, ENetPeer* CLIENT) {
         lastSurgButtons = Buttons(dialog);
         lastSurgSignature = Signature(dialog);
@@ -741,7 +748,7 @@ private:
         if (tool == "lab kit") labKitUsed = true;
         lastSurgTool = tool;
         pendingSurgReply = Reply(dialog, name, button, {});
-        pendingSurgDue = NowMs() + std::clamp(surg.delayMs, 200, 5000) + std::uniform_int_distribution<int>(0, 300)(rng);
+        pendingSurgDue = NowMs() + SurgWait(surg.delayMs, rng);
         std::string shown = tool;
         if (!shown.empty()) shown[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(shown[0])));
         GamePacket<OnTextOverlay> o;

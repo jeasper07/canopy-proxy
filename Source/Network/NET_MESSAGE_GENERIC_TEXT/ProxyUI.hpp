@@ -214,7 +214,7 @@ public:
 
 
         d.Section("Surgery bot");
-        d.Input("s_sdelay", "Delay per step (ms):", std::to_string(Automation.surg.delayMs), 5);
+        d.Input("s_sdelay", "Delay per step (ms, 0-5000, lower = faster):", std::to_string(Automation.surg.delayMs), 5);
         d.Spacer();
 
         d.Section("Commands");
@@ -471,10 +471,10 @@ public:
         d.Line("`oStatus: " + OnOff(s.on));
         d.Button("s_toggle", s.on ? "`4Turn off" : "`2Turn on");
         d.Spacer();
-        d.Small("`oStart a surgery as usual. With the bot on, it picks each tool itself after a short human-like delay.");
+        d.Small("`oStart a surgery as usual. With the bot on, it picks each tool itself after a short delay (`w/settings``).");
         if (!s.lastAdvice.empty()) d.Line("`oLast suggestion: `w" + s.lastAdvice);
         d.Spacer();
-        d.Input("s_delay", "Delay per step (ms, 200-5000):", std::to_string(s.delayMs), 5);
+        d.Input("s_delay", "Delay per step (ms, 0-5000, lower = faster):", std::to_string(s.delayMs), 5);
         d.Button("s_save", "`wSave");
         d.End("gtp_surg", "Close", "");
         d.Send(CLIENT);
@@ -857,7 +857,7 @@ public:
             box("s_cown", Automation.collect.skipOwn);
             Automation.farm.range = ClampInt(Get(f, "s_prange"), 1, 4, Automation.farm.range);
             Automation.farm.intervalMs = ClampInt(Get(f, "s_pdelay"), 100, 2000, Automation.farm.intervalMs);
-            Automation.surg.delayMs = ClampInt(Get(f, "s_sdelay"), 200, 5000, Automation.surg.delayMs);
+            Automation.surg.delayMs = ClampInt(Get(f, "s_sdelay"), 0, 5000, Automation.surg.delayMs);
             box("s_gmod", Automation.guardMods);
             box("s_gwarn", Automation.guardWarnings);
             if (f.count("s_warp")) SetProxyWarp(Get(f, "s_warp") == "1");
@@ -914,7 +914,7 @@ public:
 
         if (name == "gtp_surg") {
             auto& s = Automation.surg;
-            s.delayMs = ClampInt(Get(f, "s_delay"), 200, 5000, s.delayMs);
+            s.delayMs = ClampInt(Get(f, "s_delay"), 0, 5000, s.delayMs);
             if (button == "s_toggle") {
                 s.on = !s.on;
                 Notify(CLIENT, "Surg bot " + OnOff(s.on) + (s.on ? " `o- start or continue a surgery." : ""));
