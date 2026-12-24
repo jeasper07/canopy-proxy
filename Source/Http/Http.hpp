@@ -32,6 +32,9 @@ public:
        call when nothing was installed (crash-recovery path). */
     void Cleanup();
 
+    /* Undoes what a killed or crashed proxy left behind (watchdog process). */
+    static void CleanupAfterCrash();
+
 public:
     bool fetching = false;
     std::atomic<bool> listening{ false };
@@ -62,7 +65,10 @@ private:
 
 private:
     std::atomic<bool> certificate_installed{ false };
-    std::atomic<bool> cleanup_done{ false };
+    /* one lock for "install" and "undo": closing the window while the proxy is
+       still starting must not leave something installed after the cleanup */
+    std::mutex system_mutex;
+    bool cleanup_done = false;  /* guarded by system_mutex */
 };
 
 extern HttpManager Http;

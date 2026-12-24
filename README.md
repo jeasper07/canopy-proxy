@@ -101,8 +101,10 @@ it runs it:
 - 🧭 points the Growtopia login addresses to itself in the `hosts` file.
 
 Both are **removed again when the proxy closes** - also when the window is
-closed or Windows shuts down. A backup of your original `hosts` file is kept
-next to it the first time.
+closed, Windows shuts down or the proxy is ended in Task Manager. After a power
+cut Windows restores the `hosts` file at the next start; the certificate is
+removed the next time you open and close the proxy. A backup of your original
+`hosts` file is kept next to it the first time.
 
 ---
 
@@ -114,6 +116,7 @@ The window only shows short status messages. The full details are in
 | Message | What to do |
 |---|---|
 | ❌ `Port 443 is used by another program` | Close other proxies, IIS or VPN tools that use HTTPS, then restart. |
+| 🎮 The game no longer connects **without** the proxy | Open the newest version of the proxy once and close it again. |
 | ❌ `Could not install the proxy certificate` | Start the proxy again as administrator. |
 | ❌ `Could not redirect Growtopia to the proxy (hosts file)` | Your antivirus may block changes to the `hosts` file. Allow it. |
 | ⏳ `Growtopia was not found on this PC` | Start the game yourself - the proxy waits for it. |

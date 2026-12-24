@@ -8,7 +8,9 @@
 #include <shellapi.h>
 #include <tlhelp32.h>
 #include <windns.h>
+#include <wincrypt.h>
 #pragma comment(lib, "Dnsapi.lib")
+#pragma comment(lib, "Crypt32.lib")
 #endif
 
 #include <string>
@@ -130,23 +132,67 @@ bool WriteWholeFileAtomic(const std::string& path, const std::string& content) {
     return true;
 }
 
+/* Removes every managed block. A block that lost its closing marker (the user
+   or another program edited the file) must not redirect the game forever, so
+   there only our own lines directly after the opening marker are dropped. */
 std::string StripHostsBlock(const std::string& content) {
-    const size_t begin = content.find(kHostsBlockBegin);
-    if (begin == std::string::npos) return content;
+    std::string result;
+    bool inside = false;
+    for (size_t pos = 0; pos < content.size();) {
+        size_t end = content.find('\n', pos);
+        end = (end == std::string::npos) ? content.size() : end + 1;
+        const std::string line = content.substr(pos, end - pos);
+        pos = end;
 
-    const size_t markerEnd = content.find(kHostsBlockEnd, begin);
-    if (markerEnd == std::string::npos) {
-        LOG_WARN("hosts file has an opening marker without its closing counterpart; leaving it untouched");
-        return content;
+        if (line.find(kHostsBlockBegin) != std::string::npos) { inside = true; continue; }
+        if (line.find(kHostsBlockEnd) != std::string::npos) { inside = false; continue; }
+        if (inside) {
+            bool ours = false;
+            for (const char* host : kProxiedHosts) ours = ours || line.find(host) != std::string::npos;
+            if (ours) continue;
+            inside = false;
+        }
+        result += line;
     }
-
-    size_t end = content.find('\n', markerEnd);
-    end = (end == std::string::npos) ? content.size() : end + 1;
-
-    std::string result = content;
-    result.erase(begin, end - begin);
     return result;
 }
+
+/* The clean hosts file Windows puts back at the next boot when the PC lost
+   power (or froze) while the proxy was running. */
+std::string BootRestorePath() { return System::hostsFilePath() + ".growtopiaproxy.restore"; }
+
+bool BootRestoreRegistered(const std::wstring& staged) {
+    std::vector<wchar_t> data(1 << 16);
+    DWORD size = 0;
+    LSTATUS status;
+    do {
+        size = static_cast<DWORD>(data.size() * sizeof(wchar_t));
+        status = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager",
+                              L"PendingFileRenameOperations", RRF_RT_REG_MULTI_SZ, nullptr, data.data(), &size);
+        if (status == ERROR_MORE_DATA) data.resize(data.size() * 2);
+    } while (status == ERROR_MORE_DATA && data.size() < (1u << 24));
+    if (status != ERROR_SUCCESS) return false;
+    return std::wstring(data.data(), size / sizeof(wchar_t)).find(staged) != std::wstring::npos;
+}
+
+/* @important: nothing of ours runs when the power goes, so Windows itself is
+   asked for the repair: a rename that is carried out during the next boot.
+   Deleting the staged file cancels it (Windows skips a missing source), which
+   is what a normal exit does. */
+void ArmBootRestore(const std::string& cleanContent) {
+    const std::string staged = BootRestorePath();
+    if (!WriteWholeFileAtomic(staged, cleanContent)) {
+        LOG_WARN("Could not stage the clean hosts file for the next boot");
+        return;
+    }
+    const std::wstring wide = ToWide(staged);
+    if (BootRestoreRegistered(wide)) return;  /* still there from an earlier run */
+    if (!MoveFileExW(wide.c_str(), ToWide(System::hostsFilePath()).c_str(),
+                     MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING))
+        LOG_WARN("Could not schedule the hosts repair for the next boot (Win32 error {})", GetLastError());
+}
+
+void DisarmBootRestore() { DeleteFileW(ToWide(BootRestorePath()).c_str()); }
 
 }  // namespace
 
@@ -183,6 +229,8 @@ bool System::installHostsBlock(const std::string& ipAddress) {
     std::string base = StripHostsBlock(content);
     if (!base.empty() && base.back() != '\n') base.push_back('\n');
 
+    ArmBootRestore(base);
+
     std::string block = std::string(kHostsBlockBegin) + "\n";
     for (const char* host : kProxiedHosts) {
         block += ipAddress + " " + host + "\n";
@@ -203,13 +251,17 @@ bool System::removeHostsBlock() {
     const std::string path = hostsFilePath();
     std::string content;
     if (!ReadWholeFile(path, content)) return false;
-    if (content.find(kHostsBlockBegin) == std::string::npos) return true;
+    if (content.find(kHostsBlockBegin) == std::string::npos) {
+        DisarmBootRestore();
+        return true;
+    }
 
     if (!WriteWholeFileAtomic(path, StripHostsBlock(content))) {
         LOG_ERROR("Could not restore the hosts file at {}", path);
         return false;
     }
 
+    DisarmBootRestore();  /* only now: until here the boot repair is still needed */
     flushDns();
     LOG_INFO("Removed the GrowtopiaProxy block from the hosts file");
     return true;
@@ -429,17 +481,31 @@ bool System::installRootCert(const std::string& certPath) {
     return true;
 }
 
+/* @important: no certutil here. This also runs while Windows shuts down, when
+   new processes can no longer be started. */
 bool System::removeRootCert(const std::string& thumbprint) {
     if (!IsHexThumbprint(thumbprint)) return false;
 
-    DWORD exitCode = 1;
-    if (!RunHidden("certutil -delstore ROOT " + thumbprint, exitCode)) return false;
+    BYTE hash[20]{};
+    for (size_t i = 0; i < sizeof(hash); ++i)
+        hash[i] = static_cast<BYTE>(std::stoul(thumbprint.substr(i * 2, 2), nullptr, 16));
+    CRYPT_HASH_BLOB blob{ sizeof(hash), hash };
 
-    if (exitCode != 0) {
-        LOG_WARN("certutil -delstore returned {} (the certificate may already be gone)", exitCode);
+    HCERTSTORE store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE, L"ROOT");
+    if (!store) {
+        LOG_WARN("Could not open the Windows ROOT store (Win32 error {})", GetLastError());
         return false;
     }
+    PCCERT_CONTEXT cert = CertFindCertificateInStore(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0,
+                                                     CERT_FIND_SHA1_HASH, &blob, nullptr);
+    /* CertDeleteCertificateFromStore releases the context itself */
+    const bool removed = cert && CertDeleteCertificateFromStore(cert);
+    CertCloseStore(store, 0);
 
+    if (!removed) {
+        LOG_WARN("Certificate [{}] was not in the Windows ROOT store or could not be removed", thumbprint);
+        return false;
+    }
     LOG_INFO("Certificate [{}] removed from the Windows ROOT store", thumbprint);
     return true;
 }

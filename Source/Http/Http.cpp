@@ -216,7 +216,13 @@ void HttpManager::Injector() {
         return;
     }
 
-    if (!System::installHostsBlock(Local.IP)) {
+    bool redirected = false;
+    {
+        std::lock_guard<std::mutex> lock(system_mutex);
+        if (cleanup_done) return;  /* already closing */
+        redirected = System::installHostsBlock(Local.IP);
+    }
+    if (!redirected) {
         LOG_ERROR("Could not redirect the Growtopia hosts entries; the game would keep talking to the real server.");
         LOG_USER_ERROR("Could not redirect Growtopia to the proxy (hosts file). An antivirus may be blocking it.");
         return;
@@ -253,6 +259,9 @@ bool HttpManager::InitializeCertificate() {
 
     LOG_INFO("Using machine-local certificate [{}]", root_thumbprint);
 
+    std::lock_guard<std::mutex> lock(system_mutex);
+    if (cleanup_done) return false;  /* already closing */
+
     /* Idempotent: drop a stale entry first so regenerated certificates never
        accumulate duplicates in the ROOT store. */
     if (System::isCertInRootStore(root_thumbprint)) {
@@ -268,11 +277,22 @@ bool HttpManager::InitializeCertificate() {
 }
 
 void HttpManager::Cleanup() {
-    if (cleanup_done.exchange(true)) return;
+    /* a second caller waits here until the first one is done */
+    std::lock_guard<std::mutex> lock(system_mutex);
+    if (cleanup_done) return;
+    cleanup_done = true;
+
+    /* hosts first: Windows allows only a few seconds while closing, and a
+       leftover block keeps the game from connecting without the proxy */
+    System::removeHostsBlock();
 
     if (certificate_installed.exchange(false)) {
         System::removeRootCert(root_thumbprint);
     }
+}
 
+void HttpManager::CleanupAfterCrash() {
     System::removeHostsBlock();
+    const std::string thumbprint = Certificate::ThumbprintOf((DataDir() / L"growtopia.pem").string());
+    if (!thumbprint.empty()) System::removeRootCert(thumbprint);
 }
